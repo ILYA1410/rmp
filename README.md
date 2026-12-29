@@ -35,11 +35,9 @@ The Android service handles playback and audio effects. The bundled WebView inte
 
 ---
 
-## [RMP 1.2 — Ranking Music Playlist](https://github.com/ILYA1410/rmp/releases/tag/v1.2) · [Latest](https://github.com/ILYA1410/rmp/releases/latest)
+## RMP 1.2 — Faster library loading
 
-[ILYA1410](https://github.com/ILYA1410) · [v1.2](https://github.com/ILYA1410/rmp/tree/v1.2) · Android 8.0+
-
-[**Download RMP.apk**](https://github.com/ILYA1410/rmp/releases/download/v1.2/RMP.apk) and install it over version 1.1 to keep your library. Open Settings to choose English or Russian.
+Requires Android 8.0 or later. Install the APK over version 1.1 to keep your library.
 
 - Start playback as soon as the folder listing is ready. RMP fills in tags and durations in the background.
 - Refresh large libraries faster. RMP caches metadata locally and checks file size and modification time to identify changes.
