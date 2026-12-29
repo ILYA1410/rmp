@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; frame-src 'none'">
+<title>RMP</title><link rel="stylesheet" href="style.css"></head>
+<body><canvas id="sky"></canvas>
+<header><i data-i="logo"></i><strong>RMP<small>Ranking Music Playlist</small></strong><span id="folderName"></span><button aria-label="Папка" onclick="folderMenu()" data-i="folder"></button><button aria-label="Настройки" onclick="settings()" data-i="settings"></button></header>
+<main id="deck">
+<div id="visual"></div>
+<div id="now"></div>
+<div class="timeline"><span id="pos">0:00</span><input aria-label="Позиция" id="seek" type="range" min="0" max="1000" value="0"><span id="duration">0:00</span></div>
+<div class="controls">
+<button aria-label="Перемешать" data-i="shuffle" onclick="shuffleNow()"></button>
+<button aria-label="Предыдущий" data-i="prev" onclick="control('prev')"></button>
+<button aria-label="Воспроизведение" id="play" onclick="control('toggle')"></button>
+<button aria-label="Следующий" data-i="next" onclick="control('next')"></button>
+<button aria-label="Изменить теги" data-i="edit" onclick="edit(current)"></button>
+</div></main>
+<section id="welcome" hidden><h1>Ваша музыка</h1><p>Выберите папку с аудиофайлами.<br>RMP прочитает теги и добавит треки<br>из всех вложенных папок.</p><button class="primary" onclick="Host.folder()">Выбрать папку</button><div id="legend"></div></section>
+<nav><button onclick="go(0)">Треки</button><button onclick="go(1)">Плейлисты</button><button onclick="go(2)">Подборки</button></nav>
+<div id="tools"></div><div id="rows"></div>
+<div id="overlay" hidden><article></article></div>
+<div id="toast" hidden></div><div id="progress" hidden></div>
+<script src="settings.js"></script><script src="sky.js"></script><script src="app.js"></script></body></html>
