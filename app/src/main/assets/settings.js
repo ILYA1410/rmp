@@ -1,6 +1,6 @@
 let language=Host.get('language')||'ru',theme=Host.get('theme')||'dark'
 const L=(ru,en)=>language==='en'?en:ru
-const version=Host.version?.()||'1.1'
+const version=Host.version?.()||'1.2'
 const eq=JSON.parse(Host.get('eq')||'{"on":false,"levels":[0,0,0,0,0]}')
 const palette=()=>theme==='light'?['#445267','#087538','#005dbb','#7224ad','#b3182b','#875000']:darkColors
 const tint=n=>'--tone:'+darkColors[n]+';--edge:'+palette()[n]

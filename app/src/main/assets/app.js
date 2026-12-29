@@ -53,18 +53,84 @@ function folderMenu(){
  modal(Host.get('name')||L('Музыка','Music'),'<p>'+L('При смене папки теги и списки сохранятся для каждой папки отдельно.','Each folder keeps its own tags and lists.')+'</p>'+button(L('Обновить библиотеку','Refresh library'),'hide();Host.refresh()','primary')+button(L('Выбрать другую папку','Choose another folder'),'hide();Host.folder()'))
 }
 function persist(){Host.save('db:'+tree,JSON.stringify(db))}
+// Keep only the visible rows and a buffer on either side in the WebView.
+function windowed(el,ids,draw,height,empty=''){
+ const previous=el.scrollTop
+ el.onscroll=null
+ if(!ids.length){el.innerHTML=empty;return}
+ const pane=document.createElement('div')
+ pane.style.height=ids.length*height+'px'
+ pane.style.overflow='hidden'
+ el.replaceChildren(pane)
+ el.scrollTop=previous
+ let last=-1
+ function paintRows(){
+  const start=Math.max(0,Math.floor(el.scrollTop/height)-8)
+  if(start===last)return
+  last=start
+  const stop=Math.min(ids.length,start+Math.ceil(innerHeight/height)+18)
+  pane.style.paddingTop=start*height+'px'
+  pane.innerHTML=ids.slice(start,stop).map((id,i)=>draw(id,i+start)).join('')
+ }
+ paintRows()
+ el.onscroll=paintRows
+}
+const collator=new Intl.Collator('ru',{numeric:true})
+let sorted=true
+function syncIndex(json){
+ const snapshot=JSON.parse(json)
+ if(!snapshot.some(t=>t._pending))progress('')
+ for(const t of snapshot){
+  const n=byId.get(t.id)
+  if(n==null)continue
+  tracks[n]=Object.assign({rank:0},t,db.edits[t.id])
+ }
+ sorted=false
+ display()
+ render()
+}
+function metadata(json){
+ const update=JSON.parse(json)
+ if(update.folder!==tree)return
+ for(const t of update.rows){
+  const n=byId.get(t.id)
+  if(n==null)continue
+  tracks[n]=Object.assign({rank:0},t,db.edits[t.id])
+ }
+ const finished=update.done===update.total
+ progress(finished?'':L('Теги · ','Tags · ')+update.done+' / '+update.total)
+ const el=$('#rows')
+ const anchor=finished&&tab===0&&el.scrollTop>0?shown[Math.floor(el.scrollTop/68)]:null
+ if(finished)sorted=false
+ display()
+ if(tab===0&&!Object.keys(filter).length&&!finished){
+  for(const row of $$('#rows [data-n]')){
+   const t=tracks[+row.dataset.n]
+   row.querySelector('b').textContent=t.title
+   row.querySelector('small').textContent=t.artist||L('Без исполнителя','Unknown artist')
+   row.querySelector('time').textContent=t._pending?'–:––':time(t.ms)
+  }
+ }else render()
+ if(anchor!=null&&shown.includes(anchor))el.scrollTop=shown.indexOf(anchor)*68+el.scrollTop%68
+ if(!$('#overlay').hidden&&$('#picks'))pickRows()
+}
+
 function loaded(old){
  progress('');tree=Host.get('tree')
  if(old&&old!==tree)Host.control('stop',0)
  db=JSON.parse(Host.get('db:'+tree)||'{"edits":{},"lists":[],"mixes":[]}')
  tracks=JSON.parse(Host.get('tracks')||'[]').map(t=>Object.assign({rank:0},t,db.edits[t.id]))
- tracks.sort((a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true}))
+ tracks.sort((a,b)=>collator.compare(a.title,b.title));sorted=true
  byId=new Map(tracks.map((t,i)=>[t.id,i]))
  $('#folderName').textContent=Host.get('name')
  $('#welcome').hidden=!!tracks.length
  for(let q of ['#deck','nav','#tools','#rows'])$(q).hidden=!tracks.length
  legend()
  current=byId.get(state.id)??0;filter={};go(0);display()
+ if(tracks.some(t=>t._pending)){
+  progress(L('Чтение тегов…','Reading tags…'))
+  if(old===undefined)Host.resumeIndex?.()
+ }
 }
 function display(){
  let t=tracks[current];if(!t)return
@@ -98,9 +164,10 @@ function control(cmd){
  start(ids,(n+ids.length+(cmd==='prev'?-1:cmd==='next'?1:0))%ids.length)
 }
 function shuffleNow(){start(mix(tab&&detail<0?tracks.map((_,i)=>i):shown))}
+const searchKeys=Object.keys(fieldNames())
 function matches(t,f){
  if(f.ranks?.length&&!f.ranks.includes(t.rank))return false
- if(f.q&&!norm(Object.keys(fieldNames()).map(k=>t[k]).join(' ')+' '+t.file).includes(norm(f.q)))return false
+ if(f.q&&!norm(searchKeys.map(k=>t[k]).join(' ')+' '+t.file).includes(norm(f.q)))return false
  for(let key of ['genre','artist','album','year','tags']){
   if(f[key]&&!valuesFor(t,key).some(s=>norm(s)===norm(f[key])))return false
  }
@@ -108,6 +175,7 @@ function matches(t,f){
 }
 function filtered(f){
  let a=tracks.map((_,i)=>i).filter(i=>matches(tracks[i],f))
+ if(!sorted&&(!f.order||f.order==='rank'))a.sort((i,j)=>collator.compare(tracks[i].title,tracks[j].title))
  if(f.order==='rank')a.sort((i,j)=>tracks[j].rank-tracks[i].rank)
  if(f.order==='artist')a.sort((i,j)=>norm(tracks[i].artist).localeCompare(norm(tracks[j].artist),'ru'))
  if(f.order==='number')a.sort((i,j)=>(parseInt(tracks[i].number)||0)-(parseInt(tracks[j].number)||0))
@@ -115,12 +183,12 @@ function filtered(f){
 }
 function items(){return tab===1?db.lists:db.mixes}
 function members(list){return list.ids?list.ids.map(id=>byId.get(id)).filter(i=>i!=null):filtered(list.filter)}
-function go(n,d=-1){hide();tab=n;detail=d;render();$('#rows').scrollTop=0}
+function go(n,d=-1){hide();tab=n;detail=d;$('#rows').scrollTop=0;render()}
 function render(){
  $$('nav button').forEach((el,i)=>el.classList.toggle('active',i===tab))
  let tools=$('#tools'),rows=$('#rows')
  if(tab&&detail<0){
-  shown=[]
+  rows.onscroll=null;shown=[]
   tools.innerHTML='<span>'+(tab===1?L('Свой порядок','Custom order'):L('Случайный порядок','Shuffle mode'))+'</span>'+btn('plus',tab===1?'newList()':'filters(true)',L('Создать','Create'))
   rows.innerHTML=items().map((l,i)=>`<div class="row"><button class="info" onclick="go(tab,${i})"><b>${esc(l.name)}</b><small>${L('Треков · ','Tracks · ')}${members(l).length}</small></button>${btn('play','run('+i+')',L('Играть','Play'))}${btn('more','manage('+i+')',L('Настроить','Manage'))}</div>`).join('')||'<div class="empty"><p>'+(tab===1?L('Добавляйте треки и меняйте их порядок стрелками.','Add tracks and use the arrows to change their order.'):L('Выберите ранги и теги. При каждом запуске треки перемешиваются.','Choose ranks and tags. Tracks shuffle each time you play.'))+'</p>'+button(tab===1?L('Создать плейлист','Create playlist'):L('Создать подборку','Create mix'),tab===1?'newList()':'filters(true)','primary')+'</div>'
   return
@@ -132,12 +200,12 @@ function render(){
   shown=filtered(filter)
   tools.innerHTML='<span>'+L('Треков · ','Tracks · ')+shown.length+'</span>'+btn('search','searchBox()',L('Поиск','Search'),filter.q?'lit':'')+btn('filter','filters(false)',L('Фильтры','Filters'),Object.keys(filter).length?'lit':'')+btn('plus','saveSelection()',L('Сохранить список','Save list'))
  }
- rows.innerHTML=shown.map((n,j)=>{
+ windowed(rows,shown,(n,j)=>{
   let t=tracks[n]
-  return `<div class="row ${n===current?'playing':''}" data-n="${n}" style="${tint(t.rank)}"><button class="info" onclick="playRow(${j})"><b>${esc(t.title)}</b><small>${esc(t.artist||L('Без исполнителя','Unknown artist'))}</small></button>
-  ${badge(t.rank,'rate('+n+')')}${tab===1?btn('up','move('+j+',-1)',L('Выше','Move up'))+btn('down','move('+j+',1)',L('Ниже','Move down')):'<time>'+time(t.ms)+'</time>'}
+  return `<div class="row ${tab===1?'ordered':''} ${n===current?'playing':''}" data-n="${n}" style="${tint(t.rank)}"><button class="info" onclick="playRow(${j})"><b>${esc(t.title)}</b><small>${esc(t.artist||L('Без исполнителя','Unknown artist'))}</small></button>
+  ${badge(t.rank,'rate('+n+')')}${tab===1?btn('up','move('+j+',-1)',L('Выше','Move up'))+btn('down','move('+j+',1)',L('Ниже','Move down')):'<time>'+(t._pending?'–:––':time(t.ms))+'</time>'}
   ${btn('more','options('+n+')',L('Действия','Actions'))}</div>`
- }).join('')||'<p class="empty">'+L('Нет треков','No tracks')+'</p>'
+ },tab===1?90:68,'<p class="empty">'+L('Нет треков','No tracks')+'</p>')
 }
 function playRow(j){if(tab===2)start([shown[j],...mix(shown.filter((_,k)=>k!==j))]);else start(shown,j)}
 function run(i){let a=members(items()[i]);start(tab===2?mix(a):a)}
@@ -155,9 +223,21 @@ function rate(n){editing=n;modal(tracks[n].title,choices('setRank',[tracks[n].ra
 function setRank(r){commit(editing,{rank:r})}
 function chooseRank(r){rank=r;$('#choice').innerHTML=choices('chooseRank',[rank])}
 function edit(n){
+ if(tracks[n]._pending){
+  editing=n
+  modal(tracks[n].title,'<p id="waiting">'+L('Чтение тегов…','Reading tags…')+'</p>')
+  Host.inspectTrack(tracks[n].id,tracks[n].file)
+  return
+ }
  editing=n;let t=tracks[n];rank=t.rank
  modal(L('Теги и ранг','Tags and rank'),'<p style="overflow-wrap:anywhere">'+esc(t.file)+'</p><div id="choice"></div>'+Object.entries(fieldNames()).map(([k,v])=>input(k,v,t[k])).join('')+button(L('Сохранить в библиотеке','Save to library'),'saveEdit(false)','primary')+button(L('Сохранить и создать копию файла','Save and export a copy'),'saveEdit(true)')+'<p>'+L('Оригинал останется без изменений. Ранг и свои теги хранятся только в библиотеке.','The original file stays unchanged. Rank and custom tags are saved in the library only.')+'</p>')
  chooseRank(rank)
+}
+function inspected(json){
+ const t=JSON.parse(json),n=byId.get(t.id)
+ if(n==null||editing!==n||$('#overlay').hidden||!$('#waiting'))return
+ if(tracks[n]._pending)tracks[n]=Object.assign({rank:0},t,db.edits[t.id])
+ edit(n)
 }
 function saveEdit(copy){
  let changes={rank}
@@ -232,8 +312,8 @@ function picker(){
  $('#query').oninput=pickRows;pickRows()
 }
 function pickRows(){
- let ids=db.lists[detail].ids
- $('#picks').innerHTML=filtered({q:$('#query').value}).map(n=>'<div class="row track" style="'+tint(tracks[n].rank)+'"><button class="info" onclick="pick('+n+')"><b>'+esc(tracks[n].title)+'</b><small>'+esc(tracks[n].artist)+'</small></button>'+badge(tracks[n].rank)+btn(ids.includes(tracks[n].id)?'check':'plus','pick('+n+')',L('Выбрать','Select'))+'</div>').join('')
+ let ids=new Set(db.lists[detail].ids)
+ windowed($('#picks'),filtered({q:$('#query').value}),n=>'<div class="row track" style="'+tint(tracks[n].rank)+'"><button class="info" onclick="pick('+n+')"><b>'+esc(tracks[n].title)+'</b><small>'+esc(tracks[n].artist)+'</small></button>'+badge(tracks[n].rank)+btn(ids.has(tracks[n].id)?'check':'plus','pick('+n+')',L('Выбрать','Select'))+'</div>',68)
 }
 function pick(n){
  let ids=db.lists[detail].ids,id=tracks[n].id,i=ids.indexOf(id)

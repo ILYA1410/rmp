@@ -84,13 +84,13 @@ p{color:#a7bad5;line-height:1.55}
 .row[data-n] .rank,.track .rank,.ranks .rank,#legend .rank{
  background:color-mix(in srgb,var(--tone,var(--rank)) 12%,var(--surface))
 }
-.row[data-n]:has([onclick^=move]){display:grid;grid-template-columns:1fr 36px 36px 32px;grid-template-rows:auto auto;padding-block:6px}
-.row[data-n]:has([onclick^=move]) .info{padding-block:0;grid-column:1}
-.row[data-n]:has([onclick^=move]) .rank{grid-column:1;justify-self:start;margin-left:5px}
-.row [onclick^=move],.row:has([onclick^=move]) button:last-child{grid-row:1/3}
+.row[data-n].ordered{display:grid;grid-template-columns:1fr 36px 36px 32px;grid-template-rows:auto auto;padding-block:6px}
+.row[data-n].ordered .info{padding-block:0;grid-column:1}
+.row[data-n].ordered .rank{grid-column:1;justify-self:start;margin-left:5px}
+.row [onclick^=move],.row.ordered button:last-child{grid-row:1/3}
 .row [onclick^=move]:nth-child(3){grid-column:2}
 .row [onclick^=move]:nth-child(4){grid-column:3}
-.row:has([onclick^=move]) button:last-child{grid-column:4}
+.row.ordered button:last-child{grid-column:4}
 :root{--surface:#03060c;--panel:#0d192b;--text:#f5faff;--muted:#b6cbe8;--input:#050a14;--soft:#193151;--border:#2a405e}
 [data-theme=gray]{--surface:#464d59;--panel:#393f4b;--text:white;--dim:#e3eaf5;--muted:#eef4ff;--input:#292e39;--soft:#4e586a;--border:#74839a;--blue:#8de1ff}
 [data-theme=gray] .row[data-n],[data-theme=gray] .track,[data-theme=gray] .rank{--surface:#262c38}
@@ -125,3 +125,9 @@ h4{font:15px Russo;margin:16px 0 8px;color:var(--text)}
 .band output{width:28px;text-align:right}
 #eqNote{font-size:14px}
 @media(max-height:650px){[data-theme=light] .timeline{color:white}#now p{margin-block:2px}}
+
+#picks{height:45vh;overflow:auto;overscroll-behavior:contain}
+#rows,.row,#picks{overflow-anchor:none}
+.row[data-n],.track{height:62px;min-height:62px}
+.row[data-n].ordered{height:84px}
+#progress{top:54px;font:12px Russo;padding:6px 12px;pointer-events:none}
