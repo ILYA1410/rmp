@@ -32,3 +32,30 @@ Playback uses Android MediaPlayer with background controls. Supported formats in
 Use JDK 17, Android SDK Platform 35 and Gradle 8.11.1. Open the project in Android Studio or run `gradle :app:assembleDebug` at the repository root. The debug APK is written to `app/build/outputs/apk/debug/`. Local builds use a different signing key from the release APK.
 
 The Android service handles playback and audio effects. The bundled WebView interface runs from local assets. Metadata editing uses [Kyant's TagLib bindings](https://github.com/Kyant0/taglib). [Russo One](https://github.com/google/fonts/tree/main/ofl/russoone) is distributed under the [SIL Open Font License](app/src/main/assets/OFL.txt).
+
+---
+
+## [RMP 1.2 — Ranking Music Playlist](https://github.com/ILYA1410/rmp/releases/tag/v1.2) · [Latest](https://github.com/ILYA1410/rmp/releases/latest)
+
+[ILYA1410](https://github.com/ILYA1410) · [v1.2](https://github.com/ILYA1410/rmp/tree/v1.2) · Android 8.0+
+
+[**Download RMP.apk**](https://github.com/ILYA1410/rmp/releases/download/v1.2/RMP.apk) and install it over version 1.1 to keep your library. Open Settings to choose English or Russian.
+
+- Start playback as soon as the folder listing is ready. RMP fills in tags and durations in the background.
+- Refresh large libraries faster. RMP caches metadata locally and checks file size and modification time to identify changes.
+- Scroll through thousands of tracks without rendering every card at once. The playlist picker uses the same approach.
+
+The APK signature and browser interface tests passed, including a test with 3,000 sample tracks. Import speed on physical Android storage has not been measured.
+
+**SHA-256** `2835a7750e26eaca35705bf5649e861182a0e1da6575614ef4953cd2cabf1028`
+
+<details open>
+<summary><strong>Assets · 3</strong></summary>
+
+| File | Download |
+| --- | --- |
+| [RMP.apk](https://github.com/ILYA1410/rmp/releases/download/v1.2/RMP.apk) | Android installer · 2.47 MB |
+| [Source code (zip)](https://github.com/ILYA1410/rmp/archive/refs/tags/v1.2.zip) | ZIP archive |
+| [Source code (tar.gz)](https://github.com/ILYA1410/rmp/archive/refs/tags/v1.2.tar.gz) | TAR.GZ archive |
+
+</details>
