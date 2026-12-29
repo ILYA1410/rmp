@@ -9,7 +9,8 @@ import android.widget.Toast;
 import org.json.*;
 
 public class Player extends Service {
-    static volatile String status="{}",pending;
+    static volatile String status="{}";
+    static volatile JSONArray pending;
     static Player live;
     MediaPlayer mp;
     android.media.audiofx.Equalizer eq;
@@ -89,7 +90,7 @@ public class Player extends Service {
     public int onStartCommand(Intent intent,int flags,int id){
         if("start".equals(intent.getAction())){
             try{
-                queue=new JSONArray(pending);
+                queue=pending;
                 load(intent.getIntExtra("index",0));
             }catch(Exception e){fail();}
         }else if(queue!=null)command(intent.getAction(),0);

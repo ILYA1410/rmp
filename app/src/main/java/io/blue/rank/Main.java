@@ -3,6 +3,7 @@ package io.blue.rank;
 import android.app.*;
 import android.content.*;
 import android.database.Cursor;
+import android.database.sqlite.*;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.*;
@@ -72,7 +73,26 @@ public class Main extends Activity {
         runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript(fn+"("+JSONObject.quote(arg)+")",null);});
     }
     class Bridge {
-        @JavascriptInterface public String get(String key){return data.getString(key,"");}
+        @JavascriptInterface public String get(String key){
+            if("tracks".equals(key))return snapshot(data.getString("tree",""));
+            return data.getString(key,"");
+        }
+        @JavascriptInterface public void resumeIndex(){
+            int token=generation.incrementAndGet();
+            String folder=get("tree");
+            scans.execute(()->{
+                try{
+                    List<JSONObject> todo=new ArrayList<>();
+                    JSONArray tracks=new JSONArray(snapshot(folder));
+                    for(int i=0;i<tracks.length();i++){
+                        JSONObject t=tracks.getJSONObject(i);
+                        if(t.optBoolean("_pending"))todo.add(t);
+                    }
+                    if(token==generation.get())emit("syncIndex",tracks.toString());
+                    enrich(folder,todo,token);
+                }catch(Exception e){emit("progress","");}
+            });
+        }
         @JavascriptInterface public void save(String key,String value){
             data.edit().putString(key,value).apply();
             if(key.equals("eq")||key.equals("language")||key.equals("theme"))runOnUiThread(()->{
@@ -85,10 +105,18 @@ public class Main extends Activity {
         @JavascriptInterface public String equalizer(){return Player.eqStatus;}
         @JavascriptInterface public String version(){
             try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
-            catch(Exception e){return "1.1";}
+            catch(Exception e){return "1.2";}
         }
         @JavascriptInterface public void folder(){runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),1));}
         @JavascriptInterface public void refresh(){scan(Uri.parse(get("tree")));}
+        @JavascriptInterface public void inspectTrack(String id,String file){
+            worker.execute(()->{
+                try{
+                    JSONObject t=new JSONObject().put("id",id).put("file",file).put("title",file.substring(0,file.lastIndexOf('.')));
+                    emit("inspected",read(t).toString());
+                }catch(Exception e){emit("toast",tr("Ошибка чтения","Could not read tags"));}
+            });
+        }
         @JavascriptInterface public void copy(String json){
             runOnUiThread(()->{try{
                 exporting=new JSONObject(json);
@@ -97,7 +125,7 @@ public class Main extends Activity {
             }catch(Exception e){emit("toast",tr("Не удалось создать файл","Could not create file"));}});
         }
         @JavascriptInterface public void play(String queue,int index){
-            Player.pending=queue;
+            try{Player.pending=new JSONArray(queue);}catch(JSONException e){return;}
             runOnUiThread(()->startForegroundService(new Intent(Main.this,Player.class).setAction("start").putExtra("index",index)));
         }
         @JavascriptInterface public void control(String action,int value){
@@ -119,17 +147,67 @@ public class Main extends Activity {
             worker.execute(()->export(track,uri));
         }
     }
+    static final ExecutorService readers=Executors.newFixedThreadPool(2);
+    static final ExecutorService scans=Executors.newSingleThreadExecutor();
+    static final java.util.concurrent.atomic.AtomicInteger generation=new java.util.concurrent.atomic.AtomicInteger();
+    static final java.util.regex.Pattern AUDIO=java.util.regex.Pattern.compile(
+        "(?i).+\\.(mp3|ogg|opus|oga|flac|m4a|aac|wav|amr|aif|aiff|wma|mka|webm|mp2|m4b|3gp)");
+    static volatile SQLiteDatabase cache;
+    synchronized static SQLiteDatabase index(Context context){
+        if(cache==null){
+            SQLiteDatabase db=context.openOrCreateDatabase("tracks.db",MODE_PRIVATE,null);
+            db.enableWriteAheadLogging();
+            db.execSQL("CREATE TABLE IF NOT EXISTS tracks(folder TEXT, uri TEXT, json TEXT, PRIMARY KEY(folder,uri))");
+            cache=db;
+        }
+        return cache;
+    }
+    String snapshot(String folder){
+        if(folder.isEmpty())return "[]";
+        StringBuilder json=new StringBuilder("[");
+        try(Cursor c=index(this).rawQuery("SELECT json FROM tracks WHERE folder=?",new String[]{folder})){
+            while(c.moveToNext()){
+                if(json.length()>1)json.append(',');
+                json.append(c.getString(0));
+            }
+        }
+        if(json.length()==1&&folder.equals(data.getString("tree","")))return data.getString("tracks","[]");
+        return json.append(']').toString();
+    }
+    void store(String folder,Collection<JSONObject> rows,boolean replace)throws Exception{
+        SQLiteDatabase db=index(this);
+        db.beginTransactionNonExclusive();
+        try(SQLiteStatement insert=db.compileStatement("INSERT OR REPLACE INTO tracks VALUES(?,?,?)")){
+            if(replace)db.delete("tracks","folder=?",new String[]{folder});
+            insert.bindString(1,folder);
+            for(JSONObject t:rows){
+                insert.bindString(2,t.getString("id"));
+                insert.bindString(3,t.toString());
+                insert.executeInsert();
+            }
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
     void scan(Uri tree){
+        int token=generation.incrementAndGet();
         emit("progress",tr("Чтение папки…","Reading folder…"));
-        worker.execute(()->{
+        scans.execute(()->{
             try{
-                JSONArray all=new JSONArray();
-                String root=DocumentsContract.getTreeDocumentId(tree);
+                String folder=tree.toString(),root=DocumentsContract.getTreeDocumentId(tree);
+                JSONArray saved=new JSONArray(snapshot(folder));
+                Map<String,JSONObject> prior=new HashMap<>();
+                for(int i=0;i<saved.length();i++){
+                    JSONObject t=saved.getJSONObject(i);
+                    prior.put(t.getString("id"),t);
+                }
+                List<JSONObject> all=new ArrayList<>(),pending=new ArrayList<>();
                 ArrayDeque<String> dirs=new ArrayDeque<>();
                 HashSet<String> seen=new HashSet<>();
                 dirs.add(root);
-                String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
+                String[] columns={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,
+                    Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
                 while(!dirs.isEmpty()){
+                    if(token!=generation.get())return;
                     String dir=dirs.remove();
                     if(!seen.add(dir))continue;
                     Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,dir);
@@ -138,41 +216,92 @@ public class Main extends Activity {
                         while(c.moveToNext()){
                             String id=c.getString(0),file=c.getString(1),mime=c.getString(2);
                             if(Document.MIME_TYPE_DIR.equals(mime)){dirs.add(id);continue;}
-                            if(file==null||!file.matches("(?i).+\\.(mp3|ogg|opus|oga|flac|m4a|aac|wav|amr|aif|aiff|wma|mka|webm|mp2|m4b|3gp)"))continue;
-                            Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,id);
-                            all.put(read(uri,file));
-                            if(all.length()%20==0)emit("progress",tr("Найдено треков · ","Tracks found · ")+all.length());
+                            if(file==null||!AUDIO.matcher(file).matches()||!seen.add(id))continue;
+                            String uri=DocumentsContract.buildDocumentUriUsingTree(tree,id).toString();
+                            long size=c.isNull(3)?-1:c.getLong(3),modified=c.isNull(4)?0:c.getLong(4);
+                            JSONObject t=prior.get(uri);
+                            if(t==null||modified<=0||size<0||modified!=t.optLong("_date")||size!=t.optLong("_size",-1)
+                                    ||!file.equals(t.optString("file"))||t.optBoolean("_pending")||t.optBoolean("_failed")){
+                                t=new JSONObject().put("id",uri).put("file",file).put("_date",modified).put("_size",size)
+                                    .put("title",file.substring(0,file.lastIndexOf('.'))).put("_pending",true);
+                                pending.add(t);
+                            }
+                            all.add(t);
                         }
                     }
                 }
-                if(all.length()==0)throw new FileNotFoundException();
+                if(token!=generation.get())return;
+                if(all.isEmpty())throw new FileNotFoundException();
                 String old=data.getString("tree","");
-                data.edit().putString("tree",tree.toString()).putString("name",root.substring(Math.max(root.lastIndexOf('/'),root.lastIndexOf(':'))+1))
-                    .putString("tracks",all.toString()).apply();
+                if(!pending.isEmpty()||prior.size()!=all.size())store(folder,all,true);
+                if(token!=generation.get())return;
+                data.edit().putString("tree",folder).putString("name",root.substring(Math.max(root.lastIndexOf('/'),root.lastIndexOf(':'))+1))
+                    .remove("tracks").apply();
                 emit("loaded",old);
-            }catch(Exception e){emit("progress","");emit("toast",e instanceof FileNotFoundException?tr("Аудиофайлы не найдены","No audio files found"):tr("Не удалось прочитать папку. Выберите её заново","Unable to read folder. Select it again"));}
+                enrich(folder,pending,token);
+            }catch(Exception e){
+                if(token!=generation.get())return;
+                emit("progress","");
+                emit("toast",e instanceof FileNotFoundException?tr("Аудиофайлы не найдены","No audio files found"):tr("Не удалось прочитать папку. Выберите её заново","Unable to read folder. Select it again"));
+            }
         });
     }
-    JSONObject read(Uri uri,String file)throws Exception{
-        JSONObject t=new JSONObject().put("id",uri.toString()).put("file",file);
-        MediaMetadataRetriever r=new MediaMetadataRetriever();
-        try{
-            r.setDataSource(this,uri);
-            int[] fields={MediaMetadataRetriever.METADATA_KEY_TITLE,MediaMetadataRetriever.METADATA_KEY_ARTIST,
-                MediaMetadataRetriever.METADATA_KEY_ALBUM,MediaMetadataRetriever.METADATA_KEY_GENRE,
-                MediaMetadataRetriever.METADATA_KEY_YEAR,MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER,
-                MediaMetadataRetriever.METADATA_KEY_COMPOSER};
-            for(int j=0;j<fields.length;j++)t.put(keys[j],r.extractMetadata(fields[j]));
-            t.put("ms",r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-        }catch(Exception ignored){}finally{try{r.release();}catch(Exception ignored){}}
+    void enrich(String folder,List<JSONObject> work,int token)throws Exception{
+        int total=work.size();
+        if(total==0)return;
+        long last=SystemClock.elapsedRealtime();
+        List<JSONObject> batch=new ArrayList<>();
+        for(int i=0;i<total;){
+            if(token!=generation.get())return;
+            int end=Math.min(i+8,total);
+            List<Callable<JSONObject>> tasks=new ArrayList<>();
+            for(JSONObject t:work.subList(i,end))tasks.add(()->read(t));
+            for(Future<JSONObject> f:readers.invokeAll(tasks))batch.add(f.get());
+            i=end;
+            if(token!=generation.get())return;
+            if(i==total||batch.size()>=128||SystemClock.elapsedRealtime()-last>=650){
+                store(folder,batch,false);
+                JSONObject update=new JSONObject().put("folder",folder).put("done",i).put("total",total)
+                    .put("rows",new JSONArray(batch));
+                emit("metadata",update.toString());
+                batch.clear();
+                last=SystemClock.elapsedRealtime();
+            }
+        }
+    }
+    JSONObject read(JSONObject t)throws Exception{
+        Uri uri=Uri.parse(t.getString("id"));
+        boolean ok=false;
         try(ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(uri,"r")){
-            Metadata meta=TagLib.getMetadata(fd.detachFd(),false);
-            if(meta!=null)for(int j=0;j<keys.length;j++){
-                String[] values=meta.getPropertyMap().get(props[j]);
-                if(values!=null&&values.length>0)t.put(keys[j],values[0]);
+            Metadata meta=TagLib.getMetadata(fd.dup().detachFd(),false);
+            if(meta!=null){
+                ok=true;
+                for(int j=0;j<keys.length;j++){
+                    String[] values=meta.getPropertyMap().get(props[j]);
+                    if(values!=null&&values.length>0&&!values[0].trim().isEmpty())t.put(keys[j],values[0]);
+                }
+                AudioProperties audio=TagLib.getAudioProperties(fd.dup().detachFd(),AudioPropertiesReadStyle.Fast);
+                if(audio!=null)t.put("ms",audio.getLength());
             }
         }catch(Exception|LinkageError ignored){}
-        if(t.optString("title").trim().isEmpty())t.put("title",file.substring(0,file.lastIndexOf('.')));
+        if(!ok||t.optLong("ms")<=0){
+            MediaMetadataRetriever r=new MediaMetadataRetriever();
+            try{
+                r.setDataSource(this,uri);
+                int[] fields={MediaMetadataRetriever.METADATA_KEY_TITLE,MediaMetadataRetriever.METADATA_KEY_ARTIST,
+                    MediaMetadataRetriever.METADATA_KEY_ALBUM,MediaMetadataRetriever.METADATA_KEY_GENRE,
+                    MediaMetadataRetriever.METADATA_KEY_YEAR,MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER,
+                    MediaMetadataRetriever.METADATA_KEY_COMPOSER};
+                for(int j=0;j<fields.length;j++){
+                    String value=r.extractMetadata(fields[j]);
+                    if(value!=null&&!value.trim().isEmpty()&&(!ok||!t.has(keys[j])))t.put(keys[j],value);
+                }
+                t.put("ms",r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+                ok=true;
+            }catch(Exception ignored){}finally{try{r.release();}catch(Exception ignored){}}
+        }
+        t.remove("_pending");
+        if(!ok)t.put("_failed",true);
         return t;
     }
     void transfer(InputStream input,OutputStream output)throws IOException{
